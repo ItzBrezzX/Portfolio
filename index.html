@@ -696,178 +696,6 @@ window.DONUT=pixSVG(DROWS,DPAL);
 ['srvSlot','srvKick','srvIcon'].forEach(id=>{const el=document.getElementById(id);if(el)el.src=window.DONUT;});
 
 /* ============================================
-   3D SKIN RENDERER (canvas, vanilla voxel)
-   ============================================ */
-(function(){
-  const cv=document.getElementById('skinCanvas');
-  if(!cv)return;
-  const ctx=cv.getContext('2d');
-  ctx.imageSmoothingEnabled=false;
-  let skinImg=null;
-  let angle=0;
-  let loaded=false;
-  let skinMi=0;
-
-  function proceduralSkin(){
-    const fc=document.createElement('canvas');fc.width=64;fc.height=64;
-    const fx=fc.getContext('2d');
-    fx.fillStyle='#e8d3c0';fx.fillRect(0,0,64,64);
-    fx.fillStyle='#1d7a2c';fx.fillRect(8,8,8,8);
-    fx.fillStyle='#12227a';fx.fillRect(20,32,8,12);
-    fx.fillStyle='#8a1420';fx.fillRect(16,20,8,12);
-    const i=new Image();
-    i.onload=()=>{skinImg=i;loaded=true;};
-    i.src=fc.toDataURL();
-  }
-  function loadSkin(){
-    if(skinMi>=SKIN_SOURCES.length){proceduralSkin();return;}
-    const img=new Image();
-    img.crossOrigin='anonymous';
-    img.onload=()=>{if(img.naturalWidth>=64&&img.naturalHeight>=32){skinImg=img;loaded=true;}else{skinMi++;loadSkin();}};
-    img.onerror=()=>{skinMi++;loadSkin();};
-    img.src=SKIN_SOURCES[skinMi];
-  }
-  loadSkin();
-
-  // UV coords for Minecraft skin (64x64)
-  // Each box: [face name, u, v, w, h] (top-left of face in texture)
-  const HEAD=[
-    {n:'front',  u:8,  v:8,  w:8, h:8},
-    {n:'back',   u:24, v:8,  w:8, h:8},
-    {n:'left',   u:16, v:8,  w:8, h:8},
-    {n:'right',  u:0,  v:8,  w:8, h:8},
-    {n:'top',    u:8,  v:0,  w:8, h:8},
-    {n:'bottom', u:16, v:0,  w:8, h:8}
-  ];
-  const BODY=[
-    {n:'front',  u:20, v:36, w:8, h:12},
-    {n:'back',   u:32, v:36, w:8, h:12},
-    {n:'left',   u:16, v:36, w:4, h:12},
-    {n:'right',  u:28, v:36, w:4, h:12},
-    {n:'top',    u:20, v:32, w:8, h:4},
-    {n:'bottom', u:28, v:32, w:8, h:4}
-  ];
-  const ARM=[
-    {n:'front',  u:44, v:36, w:4, h:12},
-    {n:'back',   u:52, v:36, w:4, h:12},
-    {n:'left',   u:40, v:36, w:4, h:12},
-    {n:'right',  u:48, v:36, w:4, h:12},
-    {n:'top',    u:44, v:32, w:4, h:4},
-    {n:'bottom', u:48, v:32, w:4, h:4}
-  ];
-  const LEG=[
-    {n:'front',  u:4,  v:36, w:4, h:12},
-    {n:'back',   u:12, v:36, w:4, h:12},
-    {n:'left',   u:0,  v:36, w:4, h:12},
-    {n:'right',  u:8,  v:36, w:4, h:12},
-    {n:'top',    u:4,  v:32, w:4, h:4},
-    {n:'bottom', u:8,  v:32, w:4, h:4}
-  ];
-
-  // 3D projection helpers
-  function rotY(p,a){const c=Math.cos(a),s=Math.sin(a);return[p[0]*c-p[2]*s, p[1], p[0]*s+p[2]*c];}
-  function project(p,ox,oy,scale){
-    const d=1-p[2]/400;
-    const z=(Math.abs(d)<1e-6)?1:1/d;
-    return[ox+p[0]*scale*z, oy-p[1]*scale*z, p[2]];
-  }
-
-  // Render a box with 6 faces
-  function renderBox(cx,cy,cz, sx,sy,sz, faces, scale, camAng){
-    // 8 corners
-    const hx=sx/2,hy=sy/2,hz=sz/2;
-    const pts=[
-      [-hx,-hy,-hz],[hx,-hy,-hz],[hx,hy,-hz],[-hx,hy,-hz],
-      [-hx,-hy,hz],[hx,-hy,hz],[hx,hy,hz],[-hx,hy,hz]
-    ].map(p=>{
-      const r=rotY(p,camAng);
-      return project([r[0]+cx, r[1]+cy, r[2]+cz], cv.width/2, cv.height/2, scale);
-    });
-    // face indices + uv: front,back,left,right,top,bottom
-    const FACES=[
-      {i:[0,1,2,3], f:'front'},  // -Z
-      {i:[5,4,7,6], f:'back'},   // +Z
-      {i:[4,0,3,7], f:'left'},   // -X
-      {i:[1,5,6,2], f:'right'},  // +X
-      {i:[4,5,1,0], f:'top'},    // -Y (Minecraft top)
-      {i:[3,2,6,7], f:'bottom'}  // +Y
-    ];
-    // sort by average Z
-    const sorted=FACES.map(f=>{
-      const avg=(pts[f.i[0]][2]+pts[f.i[1]][2]+pts[f.i[2]][2]+pts[f.i[3]][2])/4;
-      return{...f, avg};
-    }).sort((a,b)=>b.avg-a.avg);
-    sorted.forEach(face=>{
-      const uv=faces.find(x=>x.n===face.f);if(!uv)return;
-      // backface: skip if avg z is far behind (simple test)
-      const p0=pts[face.i[0]],p1=pts[face.i[1]],p2=pts[face.i[2]],p3=pts[face.i[3]];
-      // Use 2 triangles
-      drawTexturedTri(p0,p1,p2, uv.u,uv.v,uv.w,uv.h, 0,0,1,0,1,1);
-      drawTexturedTri(p0,p2,p3, uv.u,uv.v,uv.w,uv.h, 0,0,1,1,0,1);
-    });
-  }
-
-  function drawTexturedTri(p0,p1,p2, u,v,w,h, s0t0x,s0t0y,s1t1x,s1t1y,s2t2x,s2t2y){
-    if(!skinImg)return;
-    const u0=u+s0t0x*w, v0=v+s0t0y*h;
-    const u1=u+s1t1x*w, v1=v+s1t1y*h;
-    const u2=u+s2t2x*w, v2=v+s2t2y*h;
-    // Affine warp using setTransform (simple approximation; good enough for pixel boxes)
-    const x0=p0[0],y0=p0[1], x1=p1[0],y1=p1[1], x2=p2[0],y2=p2[1];
-    const denom=(u1-u0)*(v2-v0)-(u2-u0)*(v1-v0);
-    if(Math.abs(denom)<1e-6)return;
-    const m11=-(v2*(x1-x0)-v1*(x2-x0))/denom;
-    const m12=(u2*(x1-x0)-u1*(x2-x0))/denom;
-    const m21=-(v2*(y1-y0)-v1*(y2-y0))/denom;
-    const m22=(u2*(y1-y0)-u1*(y2-y0))/denom;
-    const dx=x0-m11*u0-m12*v0;
-    const dy=y0-m21*u0-m22*v0;
-    if(!isFinite(m11)||!isFinite(m12)||!isFinite(m21)||!isFinite(m22)||!isFinite(dx)||!isFinite(dy))return;
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(x0,y0);ctx.lineTo(x1,y1);ctx.lineTo(x2,y2);ctx.closePath();
-    ctx.clip();
-    ctx.transform(m11,m21,m12,m22,dx,dy);
-    ctx.drawImage(skinImg,0,0);
-    ctx.restore();
-  }
-
-  function render(){
-    ctx.clearRect(0,0,cv.width,cv.height);
-    if(!loaded)return;
-    const scale=10;
-    const cy=0;
-    // Order: back-to-front based on rotation
-    // Render: left leg, right leg, left arm, right arm, body, head
-    // Head is at top, body below, legs at bottom
-    const headY=28, bodyY=12, legY=-8, armY=14;
-    renderBox(-3, legY, 0, 4,12,4, LEG, scale, angle); // left leg (screen right when facing)
-    renderBox(3, legY, 0, 4,12,4, LEG, scale, angle);  // right leg
-    renderBox(0, bodyY, 0, 8,12,4, BODY, scale, angle);
-    renderBox(-7, armY, 0, 4,12,4, ARM, scale, angle);  // left arm
-    renderBox(7, armY, 0, 4,12,4, ARM, scale, angle);   // right arm
-    renderBox(0, headY, 0, 8,8,8, HEAD, scale, angle);
-    // Hat layer (same as head, slightly larger)
-    const HAT=[
-      {n:'front',  u:40, v:8,  w:8, h:8},
-      {n:'back',   u:56, v:8,  w:8, h:8},
-      {n:'left',   u:48, v:8,  w:8, h:8},
-      {n:'right',  u:32, v:8,  w:8, h:8},
-      {n:'top',    u:40, v:0,  w:8, h:8},
-      {n:'bottom', u:48, v:0,  w:8, h:8}
-    ];
-    renderBox(0, headY, 0, 9,9,9, HAT, scale, angle);
-  }
-
-  function loop(){
-    angle+=0.012;
-    try{render();}catch(e){}
-    requestAnimationFrame(loop);
-  }
-  loop();
-})();
-
-/* ============================================
    ASSETS + I18N (kept from before)
    ============================================ */
 const PIN='58d92c8cee4c7ac22d02988fb2bc3e4648af9ef2';
@@ -930,7 +758,7 @@ plugs:[
 {price:25000,icon:'item/enchanted_book.png',name:'Premium 5-Pack',del:'~7–12 days',rev:'Unlimited revisions',pop:'PREMIUM',inc:['Five plugins to your spec','Full source code included','Priority queue & 30-day support','Tested on your exact version','Config + messages + docs']}],
 offers:[
 {price:49000,was:60000,icon:'item/command_block_minecart.png',name:'Launch Combo',badge:'SAVE 11K',desc:'Setup II (Protected) + Premium 5-Pack together. The whole protected-server starter in one order.',inc:['Setup II — Protected','Premium 5-Pack','Source + 30-day support']},
-{price:17000,was:20000,icon:'item/golden_carrot.png',name:'Community Bundle',badge:'SAVE 3K',desc:'Setup I (Starter) + one custom plugin. Perfect for a new community getting off the ground.',inc:['Setup I — Starter','1 Custom Plugin','Handover notes + guide']}]]
+{price:17000,was:20000,icon:'item/golden_carrot.png',name:'Community Bundle',badge:'SAVE 3K',desc:'Setup I (Starter) + one custom plugin. Perfect for a new community getting off the ground.',inc:['Setup I — Starter','1 Custom Plugin','Handover notes + guide']}]
 },
 id:{bootTitle:'Memuat…',menu:'MENU',navAbout:'Tentang',navWork:'Karya',navShop:'Shop',navServer:'Server',navSkills:'Skill',navStory:'Cerita',navLegacy:'Legacy',navContact:'Kontak',navMedia:'Media',
 heroTag:'Programmer & Pembuat Tool Keamanan',heroSub:'Gue nulis tool server-side yang menganggap setiap paket itu bohong. Plugin Minecraft itu kerja sampingan. Mulai 2017, ngilang setelah 2020, balik lagi 2025–26.',
@@ -983,7 +811,7 @@ plugs:[
 {price:25000,icon:'item/enchanted_book.png',name:'Premium 5-Pack',del:'~7–12 hari',rev:'Revisi unlimited',pop:'PREMIUM',inc:['Lima plugin sesuai spek','Full source code termasuk','Priority queue & support 30 hari','Diuji di versi persis lu','Config + messages + docs']}],
 offers:[
 {price:49000,was:60000,icon:'item/command_block_minecart.png',name:'Launch Combo',badge:'HEMAT 11K',desc:'Setup II (Protected) + Premium 5-Pack jadi satu. Starter server protected lengkap dalam satu order.',inc:['Setup II — Protected','Premium 5-Pack','Source + support 30 hari']},
-{price:17000,was:20000,icon:'item/golden_carrot.png',name:'Community Bundle',badge:'HEMAT 3K',desc:'Setup I (Starter) + satu plugin custom. Cocok buat komunitas baru yang mau mulai.',inc:['Setup I — Starter','1 Plugin Custom','Catatan handover + guide']}]]
+{price:17000,was:20000,icon:'item/golden_carrot.png',name:'Community Bundle',badge:'HEMAT 3K',desc:'Setup I (Starter) + satu plugin custom. Cocok buat komunitas baru yang mau mulai.',inc:['Setup I — Starter','1 Plugin Custom','Catatan handover + guide']}]
 }};
 const t=k=>D[L][k]||D.en[k]||k;
 let CUR=localStorage.getItem('kb_cur')||'IDR';
@@ -1164,13 +992,210 @@ function closeBook(){$('book').classList.remove('open');$('scrim').classList.rem
 $('bClose').onclick=closeBook;$('scrim').onclick=closeBook;
 $('bCopy').onclick=async()=>{if(!cur)return;try{await navigator.clipboard.writeText(cur.s);}catch(e){const ta=document.createElement('textarea');ta.value=cur.s;document.body.append(ta);ta.select();document.execCommand('copy');ta.remove();}toast(t('copiedId')+cur.s);};
 
+
 /* ============================================
    SKILLS
    ============================================ */
 const ROM=['','I','II','III','IV','V','VI','VII','VIII','IX','X'];
-const SK=[['item/enchanted_book.png',{en:['Java & JVM','Deep fluency in the language every plugin lives in'],id:['Java & JVM','Fasih dalam bahasa tempat setiap plugin hidup']},10],
-['item/paper.png',{en:['Paper / Spigot / Folia API','Schedulers, events, async safety across forks'],id:['Paper / Spigot / Folia API','Scheduler, event, keamanan async lintas fork']},9],
-['item/iron_sword.png',{en:['Security & anti-cheat','Packet-level detection, server-side masking'],id:['Keamanan & anti-cheat','Deteksi level paket, masking server-side']},9],
-['item/chest_minecart.png',{en:['Exploit & dupe research','Reproducing impossible item states before attackers do'],id:['Riset exploit & dupe','Mereproduksi state item mustahil sebelum attacker']},8],
-['block/redstone_lamp_on.png',{en:['Performance tuning','TPS forensics, entity & chunk load control'],id:['Tuning performa','Forensik TPS, kontrol load entity & chunk']},8],
-['item/command_block_minecart.png',{en:['Discord bots & automation','Bridges, alerts, restart pipelines'],id:['Bot Discord & otomasi','Bridge, alert, pipeline restar
+const SK=[
+ ['item/enchanted_book.png',['Java & JVM','Deep fluency in the language every plugin lives in'],10],
+ ['item/paper.png',['Paper / Spigot / Folia API','Schedulers, events, async safety across forks'],9],
+ ['item/iron_sword.png',['Security & anti-cheat','Packet-level detection, server-side masking'],9],
+ ['item/chest_minecart.png',['Exploit & dupe research','Reproducing impossible item states before attackers do'],8],
+ ['block/redstone_lamp_on.png',['Performance tuning','TPS forensics, entity & chunk load control'],8],
+ ['item/command_block_minecart.png',['Discord bots & automation','Bridges, alerts, restart pipelines'],8],
+ ['item/spyglass.png',['Python & CLI tooling','Fast analysis scripts and operator utilities'],7],
+ ['item/map.png',['Web & dashboards','Lightweight status pages and telemetry views'],6]
+];
+function renderSkills(){
+ const g=$('ench');if(!g)return;g.innerHTML='';
+ SK.forEach(([ic,arr,lv])=>{
+  const r=document.createElement('div');r.className='erow';
+  const im=document.createElement('img');im.dataset.tex=ic;upgradeImg(im);r.append(im);
+  const mid=document.createElement('div');
+  const nm=document.createElement('div');nm.className='nm';nm.textContent=arr[0];
+  const gl=document.createElement('div');gl.className='gl';gl.textContent=arr[1];
+  mid.append(nm,gl);r.append(mid);
+  const lv2=document.createElement('div');lv2.className='lv';
+  const lp=document.createElement('img');lp.dataset.tex='item/experience_bottle.png';upgradeImg(lp);
+  lv2.append(lp,document.createTextNode(ROM[lv]));r.append(lv2);g.append(r);
+ });
+}
+
+/* ============================================
+   AUDIO SYSTEM
+   ============================================ */
+let audio=null,ti=0,cand=0,musicOn=false,pending=false,usingProc=false,AC=null,procGain=null,procTimer=null;
+const vol=()=>($('vol')?$('vol').value/100:0.45);
+const TRACKS=[['calm1','C418 — Minecraft'],['calm3','C418 — Sweden'],['hal1','C418 — Subwoofer Lullaby'],['hal3','C418 — Haggstrom'],['nuance1','C418 — Dry Hands'],['nuance2','C418 — Wet Hands'],['piano1','C418 — Mice on Venus'],['piano2','C418 — Danny'],['calm2','C418 — Clark'],['piano3','C418 — Key']];
+const VARIANTS=['sounds/music/game/','sounds/music/'];
+function candidates(i){const out=[];BASES.forEach(b=>VARIANTS.forEach(v=>out.push(b+v+TRACKS[i][0]+'.ogg')));return out;}
+function ensureAudio(){
+ if(audio)return;
+ audio=new Audio();audio.crossOrigin='anonymous';audio.preload='auto';audio.volume=vol();audio.muted=muted;
+ audio.onended=()=>nextTrack(1);
+ audio.onerror=()=>{
+  cand++;const c=candidates(ti);
+  if(cand<c.length){audio.src=c[cand];audio.play().catch(()=>{});}
+  else startProcedural();
+ };
+ audio.onplaying=()=>{musicOn=true;usingProc=false;$('disc').classList.add('play');$('eq').classList.add('on');renderJukeState();};
+}
+function loadTrack(i,autoplay){
+ ti=(i+TRACKS.length)%TRACKS.length;cand=0;ensureAudio();stopProcedural();
+ const c=candidates(ti);audio.src=c[0];$('trackName').textContent=TRACKS[ti][1];
+ if(autoplay)audio.play().catch(()=>{pending=true;renderJukeState();});
+}
+function nextTrack(d){loadTrack(ti+d,musicOn||pending);}
+function startProcedural(){
+ usingProc=true;musicOn=true;pending=false;
+ try{
+  AC=AC||new (window.AudioContext||window.webkitAudioContext)();
+  if(AC.state==='suspended')AC.resume();
+  procGain=procGain||AC.createGain();procGain.gain.value=muted?0:vol()*0.5;procGain.connect(AC.destination);
+  const scale=[261.63,293.66,329.63,392.0,440.0,523.25,587.33,659.25];
+  function note(){
+   if(!usingProc)return;
+   const f=scale[(Math.random()*scale.length)|0],o=AC.createOscillator(),g=AC.createGain();
+   o.type='sine';o.frequency.value=f;g.gain.setValueAtTime(0,AC.currentTime);
+   g.gain.linearRampToValueAtTime(.16,AC.currentTime+.6);
+   g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+3.2);
+   o.connect(g);g.connect(procGain);o.start();o.stop(AC.currentTime+3.4);
+  }
+  note();clearInterval(procTimer);procTimer=setInterval(note,1400);
+  $('trackName').textContent=t('jukeOffline');$('disc').classList.add('play');$('eq').classList.add('on');renderJukeState();
+ }catch(e){musicOn=false;renderJukeState();}
+}
+function stopProcedural(){usingProc=false;if(procTimer){clearInterval(procTimer);procTimer=null;}if(procGain)procGain.gain.value=0;}
+function renderJukeState(){
+ const s=$('trackState');if(!s)return;
+ if(usingProc)s.textContent=t('jukeOffline');
+ else if(musicOn)s.textContent=t('jukePlay');
+ else if(pending)s.textContent=t('jukeTap');
+ else s.textContent=t('jukePause');
+ $('mPlay').textContent=musicOn?'❚❚':'▶';
+}
+function startMusic(){
+ ensureAudio();if(!audio.src)loadTrack(ti,false);
+ audio.play().then(()=>{
+  musicOn=true;pending=false;stopProcedural();$('disc').classList.add('play');$('eq').classList.add('on');renderJukeState();
+ }).catch(()=>{pending=true;renderJukeState();});
+}
+$('mPlay').onclick=()=>{
+ if(musicOn){
+  if(usingProc)stopProcedural();else audio.pause();
+  musicOn=false;$('disc').classList.remove('play');$('eq').classList.remove('on');renderJukeState();
+ }else startMusic();
+};
+$('mNext').onclick=()=>{nextTrack(1);if(musicOn&&!usingProc)audio.play().catch(()=>{});};
+$('mPrev').onclick=()=>{nextTrack(-1);if(musicOn&&!usingProc)audio.play().catch(()=>{});};
+$('vol').oninput=()=>{if(audio)audio.volume=vol();if(procGain)procGain.gain.value=muted?0:vol()*0.5;};
+function firstGesture(){if(!musicOn&&!usingProc)startMusic();removeEventListener('pointerdown',firstGesture);removeEventListener('keydown',firstGesture);}
+addEventListener('pointerdown',firstGesture,{once:true});addEventListener('keydown',firstGesture,{once:true});
+loadTrack(0,true);
+
+/* ============================================
+   LANGUAGE + FINAL RENDERS
+   ============================================ */
+let si=0;
+setInterval(()=>{si++;const sp=$('splash');if(sp)sp.textContent=t('splash')[si%t('splash').length];},5200);
+$('yr').textContent=new Date().getFullYear();
+$('copyInq').onclick=async()=>{
+ const m='Hi KingBrezz! Found your portfolio.\nI\'d like to commission work:\n\nProject:\nServer type & version:\nBudget & timeline:\nDetails:\n\nThanks!';
+ try{await navigator.clipboard.writeText(m);}
+ catch(e){const ta=document.createElement('textarea');ta.value=m;document.body.append(ta);ta.select();document.execCommand('copy');ta.remove();}
+ toast(t('copiedInq'));
+};
+function toggleLang(){L=L==='en'?'id':'en';localStorage.setItem('kb_lang',L);play('click');applyLang();}
+$('langBtn').onclick=()=>toggleLang();
+function applyLang(){
+ document.documentElement.lang=L;
+ document.querySelectorAll('[data-i18n]').forEach(el=>{const v=t(el.dataset.i18n);if(v!==undefined)el.textContent=v;});
+ document.querySelectorAll('[data-i18n-html]').forEach(el=>{const v=t(el.dataset.i18nHtml);if(v!==undefined)el.innerHTML=v;});
+ document.querySelectorAll('[data-i18n-ph]').forEach(el=>{const v=t(el.dataset.i18nPh);if(v!==undefined)el.placeholder=v;});
+ const ll=$('langLabel');if(ll)ll.textContent=L==='en'?'ID':'EN';
+ const ll2=$('langLabel2');if(ll2)ll2.textContent=L==='en'?'Bahasa ID':'English EN';
+ const ml=$('masterLabel');if(ml)ml.textContent=muted?t('soundOff'):t('soundOn');
+ try{renderShop();}catch(e){console.warn('renderShop',e);}
+ try{renderTabs();}catch(e){console.warn('renderTabs',e);}
+ try{renderInv();}catch(e){console.warn('renderInv',e);}
+ try{renderSkills();}catch(e){console.warn('renderSkills',e);}
+ try{renderChat();}catch(e){console.warn('renderChat',e);}
+ try{renderJukeState();}catch(e){console.warn('renderJuke',e);}
+ const sp=$('splash');if(sp)sp.textContent=t('splash')[si%t('splash').length];
+}
+renderShop();renderTabs();renderInv();renderSkills();renderChat();loadLive();applyLang();
+</script>
+<script>
+'use strict';
+(function(){
+ const cv=document.getElementById('skinCanvas');if(!cv)return;
+ const ctx=cv.getContext('2d');ctx.imageSmoothingEnabled=false;
+ let skinImg=null,angle=0,loaded=false,skinMi=0;
+ function procedural(){
+  const fc=document.createElement('canvas');fc.width=64;fc.height=64;const fx=fc.getContext('2d');
+  fx.fillStyle='#e8d3c0';fx.fillRect(0,0,64,64);
+  fx.fillStyle='#3d2817';fx.fillRect(8,8,8,2);fx.fillRect(8,8,2,8);fx.fillRect(14,8,2,8);
+  fx.fillStyle='#ffffff';fx.fillRect(10,12,2,2);fx.fillRect(13,12,2,2);
+  fx.fillStyle='#3366cc';fx.fillRect(11,12,1,2);fx.fillRect(14,12,1,2);
+  fx.fillStyle='#cc3333';fx.fillRect(20,32,8,12);
+  fx.fillStyle='#e8d3c0';fx.fillRect(44,32,4,12);fx.fillRect(52,32,4,12);
+  fx.fillStyle='#333399';fx.fillRect(4,32,8,12);fx.fillRect(12,32,4,12);
+  const i=new Image();i.onload=()=>{skinImg=i;loaded=true;};i.src=fc.toDataURL();
+ }
+ function loadSkin(){
+  if(skinMi>=SKIN_SOURCES.length){procedural();return;}
+  const img=new Image();img.crossOrigin='anonymous';
+  const to=setTimeout(()=>{skinMi++;loadSkin();},2500);
+  img.onload=()=>{clearTimeout(to);if(img.naturalWidth>=64&&img.naturalHeight>=32){skinImg=img;loaded=true;}else{skinMi++;loadSkin();}};
+  img.onerror=()=>{clearTimeout(to);skinMi++;loadSkin();};
+  img.src=SKIN_SOURCES[skinMi];
+ }
+ loadSkin();
+ const HEAD=[{n:'front',u:8,v:8,w:8,h:8},{n:'back',u:24,v:8,w:8,h:8},{n:'left',u:16,v:8,w:8,h:8},{n:'right',u:0,v:8,w:8,h:8},{n:'top',u:8,v:0,w:8,h:8},{n:'bottom',u:16,v:0,w:8,h:8}];
+ const BODY=[{n:'front',u:20,v:36,w:8,h:12},{n:'back',u:32,v:36,w:8,h:12},{n:'left',u:16,v:36,w:4,h:12},{n:'right',u:28,v:36,w:4,h:12},{n:'top',u:20,v:32,w:8,h:4},{n:'bottom',u:28,v:32,w:8,h:4}];
+ const ARM=[{n:'front',u:44,v:36,w:4,h:12},{n:'back',u:52,v:36,w:4,h:12},{n:'left',u:40,v:36,w:4,h:12},{n:'right',u:48,v:36,w:4,h:12},{n:'top',u:44,v:32,w:4,h:4},{n:'bottom',u:48,v:32,w:4,h:4}];
+ const LEG=[{n:'front',u:4,v:36,w:4,h:12},{n:'back',u:12,v:36,w:4,h:12},{n:'left',u:0,v:36,w:4,h:12},{n:'right',u:8,v:36,w:4,h:12},{n:'top',u:4,v:32,w:4,h:4},{n:'bottom',u:8,v:32,w:4,h:4}];
+ const HAT=[{n:'front',u:40,v:8,w:8,h:8},{n:'back',u:56,v:8,w:8,h:8},{n:'left',u:48,v:8,w:8,h:8},{n:'right',u:32,v:8,w:8,h:8},{n:'top',u:40,v:0,w:8,h:8},{n:'bottom',u:48,v:0,w:8,h:8}];
+ function rotY(p,a){const c=Math.cos(a),s=Math.sin(a);return[p[0]*c-p[2]*s,p[1],p[0]*s+p[2]*c];}
+ function project(p,ox,oy,scale){const d=1-p[2]/400;const z=Math.abs(d)<1e-6?1:1/d;return[ox+p[0]*scale*z,oy-p[1]*scale*z,p[2]];}
+ function tri(p0,p1,p2,u,v,w,h,s0x,s0y,s1x,s1y,s2x,s2y){
+  if(!skinImg)return;
+  const u0=u+s0x*w,v0=v+s0y*h,u1=u+s1x*w,v1=v+s1y*h,u2=u+s2x*w,v2=v+s2y*h;
+  const x0=p0[0],y0=p0[1],x1=p1[0],y1=p1[1],x2=p2[0],y2=p2[1];
+  const den=(u1-u0)*(v2-v0)-(u2-u0)*(v1-v0);if(Math.abs(den)<1e-6)return;
+  const m11=-(v2*(x1-x0)-v1*(x2-x0))/den,m12=(u2*(x1-x0)-u1*(x2-x0))/den;
+  const m21=-(v2*(y1-y0)-v1*(y2-y0))/den,m22=(u2*(y1-y0)-u1*(y2-y0))/den;
+  const dx=x0-m11*u0-m12*v0,dy=y0-m21*u0-m22*v0;
+  if(![m11,m12,m21,m22,dx,dy].every(Number.isFinite))return;
+  ctx.save();ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(x1,y1);ctx.lineTo(x2,y2);ctx.closePath();ctx.clip();
+  ctx.transform(m11,m21,m12,m22,dx,dy);ctx.drawImage(skinImg,0,0);ctx.restore();
+ }
+ function box(cx,cy,cz,sx,sy,sz,faces,scale,ang){
+  const hx=sx/2,hy=sy/2,hz=sz/2;
+  const pts=[[-hx,-hy,-hz],[hx,-hy,-hz],[hx,hy,-hz],[-hx,hy,-hz],[-hx,-hy,hz],[hx,-hy,hz],[hx,hy,hz],[-hx,hy,hz]].map(p=>{
+   const r=rotY(p,ang);return project([r[0]+cx,r[1]+cy,r[2]+cz],cv.width/2,cv.height/2,scale);
+  });
+  const F=[{i:[0,1,2,3],f:'front'},{i:[5,4,7,6],f:'back'},{i:[4,0,3,7],f:'left'},{i:[1,5,6,2],f:'right'},{i:[4,5,1,0],f:'top'},{i:[3,2,6,7],f:'bottom'}]
+   .map(f=>({...f,avg:(pts[f.i[0]][2]+pts[f.i[1]][2]+pts[f.i[2]][2]+pts[f.i[3]][2])/4})).sort((a,b)=>b.avg-a.avg);
+  F.forEach(face=>{
+   const uv=faces.find(x=>x.n===face.f);if(!uv)return;
+   const p0=pts[face.i[0]],p1=pts[face.i[1]],p2=pts[face.i[2]],p3=pts[face.i[3]];
+   tri(p0,p1,p2,uv.u,uv.v,uv.w,uv.h,0,0,1,0,1,1);
+   tri(p0,p2,p3,uv.u,uv.v,uv.w,uv.h,0,0,1,1,0,1);
+  });
+ }
+ function render(){
+  ctx.clearRect(0,0,cv.width,cv.height);
+  if(!loaded||!skinImg){ctx.fillStyle='#777';ctx.font='20px monospace';ctx.textAlign='center';ctx.fillText('Loading skin...',cv.width/2,cv.height/2);return;}
+  const s=10;
+  box(-3,-8,0,4,12,4,LEG,s,angle);box(3,-8,0,4,12,4,LEG,s,angle);
+  box(0,12,0,8,12,4,BODY,s,angle);box(-7,14,0,4,12,4,ARM,s,angle);box(7,14,0,4,12,4,ARM,s,angle);
+  box(0,28,0,8,8,8,HEAD,s,angle);box(0,28,0,9,9,9,HAT,s,angle);
+ }
+ function loop(){angle+=.012;try{render();}catch(e){}requestAnimationFrame(loop);}
+ loop();
+})();
+</script>
+</body>
+</html>
